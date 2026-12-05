@@ -40,6 +40,7 @@ namespace Design
     constexpr float smallKnob = 75.0f;     // volume, noise type, noise on/off
     constexpr float oscW = 100.0f, oscH = 147.5f;
     constexpr float oscPivotY = 70.0f;     // centro del cerchio dall'alto nel PNG dell'oscillatore
+    constexpr float oscBox = 170.0f;       // lato dell'area di ogni oscillatore (più grande = meno taglio)
     constexpr float sliderW = 50.0f, sliderH = 255.75f;
 
     // Angoli dei knob a scatti (gradi, 0 = tacca in alto)
@@ -62,7 +63,8 @@ static std::unique_ptr<LookAndFeel_V4> makeOscillatorLook()
     // Il centro di rotazione è il centro del cerchio, non il centro dell'immagine.
     return std::make_unique<ImageKnobLookAndFeel> (KnobBinaryData::knob_oscillator_png,
                                                    (size_t) KnobBinaryData::knob_oscillator_pngSize,
-                                                   Design::oscW, 0.5f, Design::oscPivotY / Design::oscH);
+                                                   Design::oscW, 0.5f, Design::oscPivotY / Design::oscH,
+                                                   Design::oscBox);
 }
 
 static std::unique_ptr<LookAndFeel_V4> makeVolumeLook()
@@ -142,9 +144,9 @@ CustomAudioEditor::CustomAudioEditor (RNBO::JuceAudioProcessor* const p,
     {
         const float cx = Design::oscX[i];
 
+        // Area quadrata grande, centrata sul centro del cerchio: la leva non viene tagliata.
         addControl (makeOscillatorLook(), Slider::RotaryHorizontalVerticalDrag,
-                    Rectangle<float> (cx - Design::oscW * 0.5f, Design::oscY - Design::oscPivotY,
-                                      Design::oscW, Design::oscH),
+                    centredBox (cx, Design::oscY, Design::oscBox, Design::oscBox),
                     waveParams[i], Design::oscStartDeg, Design::oscEndDeg, false);
 
         addControl (makeVolumeLook(), Slider::RotaryHorizontalVerticalDrag,
