@@ -6,26 +6,37 @@
 #include "KnobBinaryData.h"
 
 // ---------------------------------------------------------------------
-// Disegna un PNG e lo gira in base al valore dello slider.
-// Gli angoli (start/end) arrivano da setRotaryParameters.
+// Carica un PNG e lo rimpicciolisce a passi (diviso 2) finché è al massimo
+// 2 volte più grande di come verrà mostrato. Bordi lisci e poca memoria.
+// ---------------------------------------------------------------------
+inline Image loadScaledImage (const void* data, size_t size, float designWidth)
+{
+    auto image = ImageCache::getFromMemory (data, (int) size);
+
+    while (image.isValid() && (float) image.getWidth() > designWidth * 2.02f)
+        image = image.rescaled (image.getWidth() / 2, image.getHeight() / 2,
+                                Graphics::highResamplingQuality);
+
+    return image;
+}
+
+// ---------------------------------------------------------------------
+// KNOB: disegna un PNG e lo gira attorno al suo punto centrale.
+// pivotX / pivotY = centro di rotazione, come frazione dell'immagine
+// (0.5 = metà). Per il knob oscillatore il centro NON è a metà immagine.
 // ---------------------------------------------------------------------
 class ImageKnobLookAndFeel : public LookAndFeel_V4
 {
 public:
-    ImageKnobLookAndFeel (const void* imageData, size_t imageSize)
-    {
-        image = ImageCache::getFromMemory (imageData, (int) imageSize);
+    ImageKnobLookAndFeel (const void* data, size_t size, float designWidth,
+                          float pivotX = 0.5f, float pivotY = 0.5f)
+        : image (loadScaledImage (data, size, designWidth)),
+          pivotXFraction (pivotX), pivotYFraction (pivotY) {}
 
-        // Rimpicciolisce a passi (1000 -> 500 -> 250) per avere bordi lisci.
-        while (image.isValid() && image.getWidth() > 400)
-            image = image.rescaled (image.getWidth() / 2, image.getHeight() / 2,
-                                    Graphics::highResamplingQuality);
-    }
-
-    void drawRotarySlider (Graphics& g, int x, int y, int width, int height,
+    void drawRotarySlider (Graphics& g, int, int, int, int,
                            float sliderPosProportional,
                            float rotaryStartAngle, float rotaryEndAngle,
-                           Slider&) override
+                           Slider& slider) override
     {
         if (image.isNull())
             return;
@@ -33,14 +44,15 @@ public:
         const float angle = rotaryStartAngle
                           + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
 
-        auto bounds = Rectangle<float> ((float) x, (float) y, (float) width, (float) height);
-        const float side = jmin (bounds.getWidth(), bounds.getHeight());
-        auto target = bounds.withSizeKeepingCentre (side, side);
+        auto bounds = slider.getLocalBounds().toFloat();
+        const float sx = bounds.getWidth()  / (float) image.getWidth();
+        const float sy = bounds.getHeight() / (float) image.getHeight();
 
-        auto transform = AffineTransform::scale (side / (float) image.getWidth(),
-                                                 side / (float) image.getHeight())
-                             .translated (target.getX(), target.getY())
-                             .rotated (angle, target.getCentreX(), target.getCentreY());
+        auto transform = AffineTransform::scale (sx, sy)
+                             .rotated (angle,
+                                       pivotXFraction * bounds.getWidth(),
+                                       pivotYFraction * bounds.getHeight())
+                             .translated (bounds.getX(), bounds.getY());
 
         g.setImageResamplingQuality (Graphics::highResamplingQuality);
         g.drawImageTransformed (image, transform);
@@ -48,42 +60,70 @@ public:
 
 private:
     Image image;
+    float pivotXFraction, pivotYFraction;
 };
 
 // ---------------------------------------------------------------------
-// Un knob completo: look, slider, scritta e collegamento al parametro.
-// L'ordine dei membri conta: vengono distrutti al contrario.
+// SLIDER VERTICALE: disegna la guida (PNG) e sopra un cursore bianco.
+// Nel PNG gli ultimi 40 pixel in basso (su 1023) sono lo spazio del cursore.
 // ---------------------------------------------------------------------
-class ImageKnob
+class ImageSliderLookAndFeel : public LookAndFeel_V4
 {
 public:
-    ImageKnob (const void* imageData, size_t imageSize)
-        : lookAndFeel (imageData, imageSize) {}
+    ImageSliderLookAndFeel (const void* data, size_t size, float designWidth)
+        : image (loadScaledImage (data, size, designWidth)) {}
 
-    ~ImageKnob() { slider.setLookAndFeel (nullptr); }
-
-    // Aggiorna la scritta: nome del knob + scelta attuale (se è a scatti).
-    void updateLabel()
+    // La zona di trascinamento coincide con la corsa del cursore.
+    Slider::SliderLayout getSliderLayout (Slider& slider) override
     {
-        if (choices.isEmpty())
-        {
-            label.setText (name, dontSendNotification);
-            return;
-        }
-
-        const double proportion = slider.valueToProportionOfLength (slider.getValue());
-        const int index = jlimit (0, choices.size() - 1,
-                                  roundToInt (proportion * (choices.size() - 1)));
-
-        label.setText (name + "\n" + choices[index], dontSendNotification);
+        Slider::SliderLayout layout;
+        layout.sliderBounds = slider.getLocalBounds()
+                                    .reduced (0, roundToInt (thumbHeight (slider) * 0.5f));
+        return layout;
     }
 
-    ImageKnobLookAndFeel lookAndFeel;
+    void drawLinearSlider (Graphics& g, int, int, int, int,
+                           float, float, float,
+                           Slider::SliderStyle, Slider& slider) override
+    {
+        auto bounds = slider.getLocalBounds().toFloat();
+
+        if (image.isValid())
+        {
+            g.setImageResamplingQuality (Graphics::highResamplingQuality);
+            g.drawImage (image, bounds);
+        }
+
+        const float thumbH = thumbHeight (slider);
+        const float proportion = (float) slider.valueToProportionOfLength (slider.getValue());
+        const float y = bounds.getBottom() - thumbH - proportion * (bounds.getHeight() - thumbH);
+
+        g.setColour (Colours::white);
+        g.fillRect (Rectangle<float> (bounds.getX(), y, bounds.getWidth(), thumbH));
+    }
+
+private:
+    static float thumbHeight (Slider& slider) { return (float) slider.getHeight() * (40.0f / 1023.0f); }
+
+    Image image;
+};
+
+// ---------------------------------------------------------------------
+// Un controllo completo (knob o slider). L'ordine dei membri conta:
+// vengono distrutti al contrario (prima l'attachment, poi lo slider, poi il look).
+// ---------------------------------------------------------------------
+class DesignControl
+{
+public:
+    DesignControl (std::unique_ptr<LookAndFeel_V4> look, Rectangle<float> bounds)
+        : lookAndFeel (std::move (look)), designBounds (bounds) {}
+
+    ~DesignControl() { slider.setLookAndFeel (nullptr); }
+
+    std::unique_ptr<LookAndFeel_V4> lookAndFeel;
+    Rectangle<float> designBounds;   // posizione e misura nel disegno 1250 x 500
     Slider slider;
-    Label label;
     std::unique_ptr<SliderParameterAttachment> attachment;
-    StringArray choices;
-    String name;
 };
 
 class CustomAudioEditor : public AudioProcessorEditor
@@ -95,26 +135,18 @@ public:
     void resized() override;
 
 private:
-    ImageKnob* addKnob (const void* imageData, size_t imageSize,
-                        const String& paramName, const String& labelText,
-                        float startDegrees, float endDegrees,
-                        const StringArray& choices = {});
+    void addControl (std::unique_ptr<LookAndFeel_V4> look,
+                     Slider::SliderStyle style,
+                     Rectangle<float> designBounds,
+                     const String& paramName,
+                     float startDegrees, float endDegrees,
+                     bool resetOnDoubleClick);
 
     RNBO::JuceAudioProcessor* _audioProcessor;
     RNBO::CoreObject&         _rnboObject;
 
-    Label _titleLabel;
-
-    std::vector<std::unique_ptr<ImageKnob>> _knobs;
-
-    // Riga 1: oscillatori
-    ImageKnob *_wave1 = nullptr, *_vol1 = nullptr,
-              *_wave2 = nullptr, *_vol2 = nullptr,
-              *_wave3 = nullptr, *_vol3 = nullptr;
-
-    // Riga 2: noise e ADSR
-    ImageKnob *_noiseType = nullptr, *_noiseOn = nullptr, *_noiseVol = nullptr,
-              *_attack = nullptr, *_decay = nullptr, *_sustain = nullptr, *_release = nullptr;
+    Image _background;
+    std::vector<std::unique_ptr<DesignControl>> _controls;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CustomAudioEditor)
 };
