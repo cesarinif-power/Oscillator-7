@@ -1,0 +1,39 @@
+name: Build Vintage6 (Mac)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Scarica il repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apri export.zip
+        run: |
+          mkdir -p export_tmp
+          unzip -q export.zip -d export_tmp -x "__MACOSX/*"
+          DESC=$(find export_tmp -maxdepth 2 -name description.json | head -n 1)
+          if [ -z "$DESC" ]; then echo "description.json non trovato nello zip"; exit 1; fi
+          SRC=$(dirname "$DESC")
+          mkdir -p export
+          cp -R "$SRC"/. export/
+          if [ -f export/Oscillator.cpp ]; then mv export/Oscillator.cpp export/rnbo_source.cpp; fi
+          echo "Contenuto della cartella export:"
+          ls export
+
+      - name: Prepara
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Costruisci
+        run: cmake --build build --config Release
+
+      - name: Salva il plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vintage6-VST3
+          path: build/RNBOAudioPlugin_artefacts
