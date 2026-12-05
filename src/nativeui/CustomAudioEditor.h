@@ -23,15 +23,24 @@ inline Image loadScaledImage (const void* data, size_t size, float designWidth)
 // ---------------------------------------------------------------------
 // KNOB: disegna un PNG e lo gira attorno al suo punto centrale.
 // pivotX / pivotY = centro di rotazione, come frazione dell'immagine
-// (0.5 = metà). Per il knob oscillatore il centro NON è a metà immagine.
+// (0.5 = metà).
+//
+// componentDesignSize:
+//   0     = l'immagine riempie tutto il rettangolo del controllo (knob semplici)
+//   > 0   = il rettangolo è un QUADRATO più grande dell'immagine, centrato sul
+//           centro di rotazione. L'immagine resta della sua misura e può girare
+//           senza essere tagliata (serve per l'oscillatore con punta e leva).
 // ---------------------------------------------------------------------
 class ImageKnobLookAndFeel : public LookAndFeel_V4
 {
 public:
     ImageKnobLookAndFeel (const void* data, size_t size, float designWidth,
-                          float pivotX = 0.5f, float pivotY = 0.5f)
+                          float pivotX = 0.5f, float pivotY = 0.5f,
+                          float componentDesignSize = 0.0f)
         : image (loadScaledImage (data, size, designWidth)),
-          pivotXFraction (pivotX), pivotYFraction (pivotY) {}
+          imageDesignWidth (designWidth),
+          pivotXFraction (pivotX), pivotYFraction (pivotY),
+          boxDesignSize (componentDesignSize) {}
 
     void drawRotarySlider (Graphics& g, int, int, int, int,
                            float sliderPosProportional,
@@ -45,14 +54,37 @@ public:
                           + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
 
         auto bounds = slider.getLocalBounds().toFloat();
-        const float sx = bounds.getWidth()  / (float) image.getWidth();
-        const float sy = bounds.getHeight() / (float) image.getHeight();
+        AffineTransform transform;
 
-        auto transform = AffineTransform::scale (sx, sy)
-                             .rotated (angle,
-                                       pivotXFraction * bounds.getWidth(),
-                                       pivotYFraction * bounds.getHeight())
-                             .translated (bounds.getX(), bounds.getY());
+        if (boxDesignSize > 0.0f)
+        {
+            // Rettangolo grande: l'immagine ha la sua misura, col centro di rotazione
+            // nel centro del rettangolo.
+            const float scale  = bounds.getWidth() / boxDesignSize;
+            const float imageW = imageDesignWidth * scale;
+            const float imageH = imageW * (float) image.getHeight() / (float) image.getWidth();
+            const auto centre  = bounds.getCentre();
+
+            const float left = centre.x - pivotXFraction * imageW;
+            const float top  = centre.y - pivotYFraction * imageH;
+
+            transform = AffineTransform::scale (imageW / (float) image.getWidth(),
+                                                imageH / (float) image.getHeight())
+                            .translated (left, top)
+                            .rotated (angle, centre.x, centre.y);
+        }
+        else
+        {
+            // Rettangolo = immagine
+            const float sx = bounds.getWidth()  / (float) image.getWidth();
+            const float sy = bounds.getHeight() / (float) image.getHeight();
+
+            transform = AffineTransform::scale (sx, sy)
+                            .rotated (angle,
+                                      pivotXFraction * bounds.getWidth(),
+                                      pivotYFraction * bounds.getHeight())
+                            .translated (bounds.getX(), bounds.getY());
+        }
 
         g.setImageResamplingQuality (Graphics::highResamplingQuality);
         g.drawImageTransformed (image, transform);
@@ -60,7 +92,9 @@ public:
 
 private:
     Image image;
+    float imageDesignWidth;
     float pivotXFraction, pivotYFraction;
+    float boxDesignSize;
 };
 
 // ---------------------------------------------------------------------
